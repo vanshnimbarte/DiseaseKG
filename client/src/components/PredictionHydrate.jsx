@@ -26,6 +26,7 @@ export default function PredictionHydrate() {
           recommendations: res.recommendations,
           explanation: res.explanation,
           geminiError: res.geminiError,
+          aiAssist: res.aiAssist,
         });
         ran.current = true;
       } catch (e) {

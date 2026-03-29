@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { graphsApi } from '../api/client';
 import { usePrediction } from '../context/PredictionContext';
+import AmbientBackground from '../components/AmbientBackground';
 import GlassCard from '../components/GlassCard';
 
 const TYPE_COLORS = {
@@ -146,13 +147,12 @@ export default function KnowledgeGraph() {
   }, [selected, activeGraph]);
 
   return (
-    <div className="relative min-h-screen bg-[#050811]">
-      <div className="pointer-events-none absolute inset-0 bg-mesh opacity-60" />
-
-      <div className="relative z-10 flex min-h-screen flex-col">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 px-6 py-4 backdrop-blur-md">
+    <>
+      <AmbientBackground />
+      <div className="page-shell flex min-h-screen flex-col">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.06] bg-navy-950/40 px-6 py-4 backdrop-blur-md">
           <div>
-            <h1 className="text-lg font-semibold text-white">Healthcare knowledge graph</h1>
+            <h1 className="font-display text-lg font-semibold text-white">Healthcare knowledge graph</h1>
             <p className="text-xs text-slate-500">
               Disease · risk · symptom · drug relationships — explore full ontology or your last run subgraph
             </p>
@@ -184,7 +184,7 @@ export default function KnowledgeGraph() {
                 My subgraph
               </button>
             </div>
-            <Link to="/dashboard" className="text-sm text-accent-cyan hover:underline">
+            <Link to="/dashboard" className="btn-ghost-accent px-4 py-2 text-sm">
               Dashboard
             </Link>
           </div>
@@ -264,6 +264,6 @@ export default function KnowledgeGraph() {
           </aside>
         </div>
       </div>
-    </div>
+    </>
   );
 }

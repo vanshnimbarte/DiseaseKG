@@ -19,6 +19,8 @@ const predictionSchema = new mongoose.Schema(
     rawModelResponse: { type: mongoose.Schema.Types.Mixed },
     aiExplanation: { type: String },
     geminiError: { type: String },
+    /** gemini = Google model; offline = template narrative when no API key */
+    aiAssist: { type: String, enum: ['gemini', 'offline'] },
     status: { type: String, enum: ['pending', 'completed', 'failed'], default: 'completed' },
   },
   { timestamps: true }

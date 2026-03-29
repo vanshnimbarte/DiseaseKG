@@ -1,6 +1,6 @@
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 
-const MODEL_NAME = 'gemini-2.5-flash-lite';
+const MODEL_NAME = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
 
 function requireApiKey() {
   const key = process.env.GEMINI_API_KEY;
@@ -10,16 +10,31 @@ function requireApiKey() {
   return key;
 }
 
-function getModel() {
+function getModel(overrides = {}) {
   const genAI = new GoogleGenerativeAI(requireApiKey());
-  return genAI.getGenerativeModel({ model: MODEL_NAME });
+  return genAI.getGenerativeModel({ model: MODEL_NAME, ...overrides });
 }
 
-/**
- * Strip markdown code fences and isolate JSON for parsing.
- * @param {string} raw
- * @returns {string}
- */
+function extractText(result) {
+  const response = result.response;
+  let text;
+  try {
+    text = typeof response.text === 'function' ? response.text() : '';
+  } catch (e) {
+    const msg = e.message || String(e);
+    throw new Error(
+      `Gemini did not return text (${msg}). If the model name is wrong for your key, set GEMINI_MODEL (e.g. gemini-1.5-flash or gemini-2.5-flash-lite).`
+    );
+  }
+  const s = String(text || '').trim();
+  if (!s) {
+    throw new Error(
+      'Empty response from Gemini. Check API quota, GEMINI_API_KEY, and GEMINI_MODEL (try gemini-2.0-flash or gemini-1.5-flash).'
+    );
+  }
+  return s;
+}
+
 function cleanJsonResponse(raw) {
   if (raw == null) return '';
   let s = String(raw).trim();
@@ -36,6 +51,7 @@ function cleanJsonResponse(raw) {
     s = s.trim();
   }
 
+  // Find first [ and last ] to extract JSON array
   const start = s.indexOf('[');
   const end = s.lastIndexOf(']');
   if (start !== -1 && end > start) {
@@ -46,10 +62,37 @@ function cleanJsonResponse(raw) {
 }
 
 /**
- * @param {unknown} patientData
- * @param {unknown} prediction
- * @returns {Promise<Array<{ category: string, title: string, description: string, priority: string, evidence: string }>>}
+ * Variant that extracts a JSON object {} instead of array.
+ * Used by analyzeMedicalReport.
+ * @param {string} raw
+ * @returns {string}
  */
+function cleanJsonObjectResponse(raw) {
+  if (raw == null) return '';
+  let s = String(raw).trim();
+
+  const fencedFull = s.match(/^```(?:json)?\s*\r?\n?([\s\S]*?)\r?\n?```$/i);
+  const fencedInline = s.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fencedFull) {
+    s = fencedFull[1].trim();
+  } else if (fencedInline) {
+    s = fencedInline[1].trim();
+  } else {
+    s = s.replace(/^```(?:json)?\s*/i, '');
+    s = s.replace(/\s*```\s*$/i, '');
+    s = s.trim();
+  }
+
+  // Find first { and last } to extract JSON object
+  const start = s.indexOf('{');
+  const end = s.lastIndexOf('}');
+  if (start !== -1 && end > start) {
+    s = s.slice(start, end + 1);
+  }
+
+  return s.trim();
+}
+
 async function generateRecommendations(patientData, prediction) {
   const model = getModel();
 
@@ -65,7 +108,7 @@ ${patientJson}
 Prediction / risk assessment (JSON):
 ${predictionJson}
 
-Respond with ONLY a valid JSON array (no markdown, no commentary) containing exactly 5 recommendation objects.
+Respond with ONLY a valid JSON array (no markdown, no commentary) containing between 3 and 8 recommendation objects.
 Each object MUST have these string fields:
 - "category": one of: lifestyle, follow_up, screening, medication_discussion, urgent_care, education
 - "title": short headline (max 80 characters)
@@ -78,13 +121,33 @@ Output format example (structure only):
 
 Return the JSON array now:`;
 
-  const result = await model.generateContent(prompt);
-  const text = result.response.text();
-  const cleaned = cleanJsonResponse(text);
+  const request = {
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
+    generationConfig: { responseMimeType: 'application/json' },
+  };
+
+  let result;
+  try {
+    result = await model.generateContent(request);
+  } catch (e) {
+    const m = String(e.message || e);
+    if (/mime|JSON|responseMimeType|unsupported|generationConfig|invalid/i.test(m)) {
+      result = await model.generateContent(prompt);
+    } else {
+      throw e;
+    }
+  }
+
+  const text = extractText(result);
+  const cleaned = text.replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim();
 
   let parsed;
   try {
-    parsed = JSON.parse(cleaned);
+    // Try to find JSON array
+    const arrStart = cleaned.indexOf('[');
+    const arrEnd = cleaned.lastIndexOf(']');
+    const jsonStr = arrStart !== -1 && arrEnd > arrStart ? cleaned.slice(arrStart, arrEnd + 1) : cleaned;
+    parsed = JSON.parse(jsonStr);
   } catch (e) {
     const err = new Error(`Failed to parse recommendations JSON: ${e.message}`);
     err.cause = e;
@@ -96,12 +159,14 @@ Return the JSON array now:`;
     throw new Error('Gemini response was not a JSON array');
   }
 
-  if (parsed.length !== 5) {
-    throw new Error(`Expected 5 recommendations, got ${parsed.length}`);
+  if (parsed.length < 3) {
+    throw new Error(`Expected at least 3 recommendations, got ${parsed.length}`);
   }
 
+  const trimmed = parsed.slice(0, 8);
+
   const required = ['category', 'title', 'description', 'priority', 'evidence'];
-  return parsed.map((item, i) => {
+  return trimmed.map((item, i) => {
     if (!item || typeof item !== 'object') {
       throw new Error(`Recommendation at index ${i} is not an object`);
     }
@@ -120,11 +185,6 @@ Return the JSON array now:`;
   });
 }
 
-/**
- * Plain-language explanation of the prediction / risk score for a patient.
- * @param {unknown} prediction
- * @returns {Promise<string>}
- */
 async function explainPrediction(prediction) {
   const model = getModel();
   const predictionJson = JSON.stringify(prediction ?? {}, null, 2);
@@ -139,15 +199,10 @@ Use everyday words, avoid jargon, and do not diagnose or prescribe.
 Do not use markdown, bullet points, or numbered lists — plain sentences only.`;
 
   const result = await model.generateContent(prompt);
-  const text = result.response.text();
+  const text = extractText(result);
   return String(text).replace(/```[\s\S]*?```/g, '').trim();
 }
 
-/**
- * AI specialist “doctor” assistant — same Gemini stack as the in-app chatbot.
- * @param {{ messages: { role: string, content: string }[], patientContext?: object | null }}
- * @returns {Promise<string>}
- */
 async function chatDoctorMessage({ messages, patientContext, predictionSummary }) {
   const model = getModel();
   const system = `You are Dr. Ada, an AI physician specialist for HealthPredict AI. You give clear, empathetic, general health education and triage-style guidance. You are not replacing an in-person clinician. Keep replies concise (2–6 sentences). If symptoms suggest emergency (chest pain, stroke signs, severe breathlessness), urge calling local emergency services immediately. Never prescribe specific drugs or doses; suggest discussing options with a licensed clinician.`;
@@ -168,7 +223,96 @@ async function chatDoctorMessage({ messages, patientContext, predictionSummary }
   const prompt = `${system}${pred}${ctx}\nConversation:\n${lines}\n\nAssistant (reply only as Dr. Ada):`;
 
   const result = await model.generateContent(prompt);
-  return String(result.response.text()).replace(/```[\s\S]*?```/g, '').trim();
+  const text = extractText(result);
+  return String(text).replace(/```[\s\S]*?```/g, '').trim();
+}
+
+/**
+ * Analyze a free-form medical report and return structured JSON analysis.
+ * @param {string} reportText - Raw text of medical report
+ * @returns {Promise<object>} Structured health analysis JSON
+ */
+async function analyzeMedicalReport(reportText) {
+  const model = getModel();
+
+  const SYSTEM_PROMPT = `You are an advanced medical AI assistant integrated into a HealthPredict AI system.
+
+Your task is to analyze a user's medical report and provide a clear, structured, and easy-to-understand health analysis.
+
+INSTRUCTIONS:
+1. Understand & Extract:
+   - Identify key health parameters (e.g., blood pressure, sugar levels, cholesterol, BMI, heart rate, etc.)
+   - Detect abnormal values and compare them with standard healthy ranges
+
+2. Health Analysis:
+   - Explain the current health condition in simple terms (avoid complex medical jargon)
+   - Highlight critical issues (if any)
+
+3. Risk Prediction:
+   - Predict possible diseases or conditions the user MAY develop in the future if no action is taken
+   - Base predictions on patterns (e.g., high sugar → diabetes risk, high LDL → heart disease risk)
+
+4. Preventive Guidance:
+   - Suggest actionable steps: Diet improvements, Exercise recommendations, Lifestyle changes
+   - Keep it practical and beginner-friendly
+
+5. Severity Level:
+   - Classify overall health status as exactly one of: "Healthy", "Moderate Risk", or "High Risk"
+
+6. Output Format (STRICT): Return ONLY valid JSON in this exact structure:
+{
+  "summary": "Short overall health summary (2-3 sentences)",
+  "key_findings": ["Finding 1", "Finding 2", "Finding 3"],
+  "risk_predictions": [
+    {
+      "condition": "Possible disease name",
+      "risk_level": "Low | Medium | High",
+      "reason": "Why this risk exists"
+    }
+  ],
+  "recommendations": {
+    "diet": ["Tip 1", "Tip 2", "Tip 3"],
+    "exercise": ["Tip 1", "Tip 2"],
+    "lifestyle": ["Tip 1", "Tip 2"]
+  },
+  "severity": "Healthy | Moderate Risk | High Risk"
+}
+
+IMPORTANT RULES:
+- Return ONLY the JSON object, no markdown fences, no preamble, no extra text
+- Do NOT give an exact medical diagnosis (only prediction & risk analysis)
+- Keep explanations simple and user-friendly
+- If data is missing, make reasonable assumptions and mention it in key_findings
+- Avoid alarming language, be supportive and informative
+- Always prioritize user safety`;
+
+  const prompt = `${SYSTEM_PROMPT}
+
+Medical Report to Analyze:
+${reportText}
+
+Return the JSON analysis now:`;
+
+  const result = await model.generateContent(prompt);
+  const text = extractText(result);
+  const cleaned = cleanJsonObjectResponse(text);
+
+  let parsed;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch (e) {
+    throw new Error(`Failed to parse medical analysis JSON: ${e.message}. Raw: ${cleaned.slice(0, 300)}`);
+  }
+
+  // Validate required fields
+  const required = ['summary', 'key_findings', 'risk_predictions', 'recommendations', 'severity'];
+  for (const k of required) {
+    if (parsed[k] == null) {
+      throw new Error(`Medical analysis missing required field: ${k}`);
+    }
+  }
+
+  return parsed;
 }
 
 module.exports = {
@@ -176,5 +320,8 @@ module.exports = {
   generateRecommendations,
   explainPrediction,
   chatDoctorMessage,
+  analyzeMedicalReport,
   cleanJsonResponse,
+  cleanJsonObjectResponse,
+  extractText,
 };

@@ -12,6 +12,11 @@ const {
 } = require('../services/riskEngine');
 const { seedKG, getPatientSubgraph } = require('../services/knowledgeGraphService');
 const { generateRecommendations, explainPrediction } = require('../services/geminiService');
+const {
+  isGeminiConfigured,
+  buildOfflineExplanation,
+  buildOfflineRecommendations,
+} = require('../services/offlineHealthNarrative');
 
 function mapStageToSeverityHint(stage) {
   const s = String(stage || '').toLowerCase();
@@ -135,18 +140,28 @@ async function runPrediction(req, res, next) {
     let recommendationsRaw = [];
     let explanation =
       'Your rule-based risk assessment is ready. Personalized AI text could not be loaded — check GEMINI_API_KEY on the server.';
-    let geminiError = null;
+    const geminiParts = [];
+    let aiAssist = 'gemini';
 
-    try {
-      const [recs, expl] = await Promise.all([
-        generateRecommendations(patientPayload, geminiPredictionContext),
-        explainPrediction(geminiPredictionContext),
-      ]);
-      recommendationsRaw = recs;
-      explanation = expl;
-    } catch (e) {
-      geminiError = e.message || 'Gemini request failed';
+    if (isGeminiConfigured()) {
+      try {
+        explanation = await explainPrediction(geminiPredictionContext);
+      } catch (e) {
+        geminiParts.push(`Explanation: ${e.message || 'Gemini request failed'}`);
+      }
+
+      try {
+        recommendationsRaw = await generateRecommendations(patientPayload, geminiPredictionContext);
+      } catch (e) {
+        geminiParts.push(`Recommendations: ${e.message || 'Gemini request failed'}`);
+      }
+    } else {
+      aiAssist = 'offline';
+      explanation = buildOfflineExplanation(geminiPredictionContext);
+      recommendationsRaw = buildOfflineRecommendations(geminiPredictionContext, patientPayload);
     }
+
+    const geminiError = geminiParts.length ? geminiParts.join(' · ') : null;
 
     let recommendationDocs = [];
     if (recommendationsRaw.length > 0) {
@@ -168,10 +183,12 @@ async function runPrediction(req, res, next) {
     await Prediction.findByIdAndUpdate(predictionDoc._id, {
       aiExplanation: explanation,
       geminiError: geminiError || undefined,
+      aiAssist,
     });
 
     predictionPayload.aiExplanation = explanation;
     predictionPayload.geminiError = geminiError || undefined;
+    predictionPayload.aiAssist = aiAssist;
 
     await Patient.findByIdAndUpdate(patientId, {
       $push: {
@@ -187,6 +204,7 @@ async function runPrediction(req, res, next) {
       recommendations: recommendationDocs,
       explanation,
       geminiError: geminiError || undefined,
+      aiAssist,
     });
   } catch (err) {
     next(err);

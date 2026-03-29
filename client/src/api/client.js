@@ -12,9 +12,22 @@ export async function api(path, options = {}) {
     ...options,
     headers: { ...authHeaders(), ...options.headers },
   });
-  const data = await res.json().catch(() => ({}));
+  const ct = res.headers.get('content-type') || '';
+  let data = {};
+  if (ct.includes('application/json')) {
+    try {
+      data = await res.json();
+    } catch {
+      data = {};
+    }
+  }
   if (!res.ok) {
-    const msg = data.message || data.error || `Request failed (${res.status})`;
+    const msg =
+      data.message ||
+      data.error ||
+      (res.status === 502 || res.status === 504
+        ? 'API server unreachable. Start the Express API and check the dev proxy port matches PORT in .env.'
+        : `Request failed (${res.status})`);
     const err = new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
     err.status = res.status;
     err.data = data;
@@ -50,3 +63,9 @@ export const graphsApi = {
 export const chatApi = {
   doctor: (body) => api('/api/chat/doctor', { method: 'POST', body: JSON.stringify(body) }),
 };
+
+export const analyzerApi = {
+  analyzeReport: (reportText) =>
+    api('/api/analyzer/report', { method: 'POST', body: JSON.stringify({ reportText }) }),
+};
+

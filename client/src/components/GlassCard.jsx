@@ -1,7 +1,7 @@
-export default function GlassCard({ children, className = '', as: Tag = 'div', ...props }) {
+export default function GlassCard({ children, className = '', hover = false, as: Tag = 'div', ...props }) {
   return (
     <Tag
-      className={`glass rounded-2xl p-6 ${className}`}
+      className={`glass ${hover ? 'glass-hover' : ''} p-6 ${className}`}
       {...props}
     >
       {children}

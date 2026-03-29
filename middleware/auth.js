@@ -11,6 +11,13 @@ function signToken(payload) {
 }
 
 function authRequired(req, res, next) {
+  if (!process.env.JWT_SECRET) {
+    return res.status(503).json({
+      success: false,
+      message:
+        'Server is missing JWT_SECRET. Add JWT_SECRET to .env (see .env.example) and restart the API.',
+    });
+  }
   const h = req.headers.authorization;
   if (!h || !h.startsWith('Bearer ')) {
     return res.status(401).json({ success: false, message: 'Unauthorized' });

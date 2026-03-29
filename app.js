@@ -12,6 +12,7 @@ const graphRoutes = require('./routes/graphRoutes');
 const recommendationRoutes = require('./routes/recommendationRoutes');
 const authRoutes = require('./routes/authRoutes');
 const chatRoutes = require('./routes/chatRoutes');
+const analyzerRoutes = require('./routes/analyzerRoutes');
 
 function createApp() {
   const app = express();
@@ -37,6 +38,7 @@ function createApp() {
 
   app.use('/api/auth', authRoutes);
   app.use('/api/chat', chatRoutes);
+  app.use('/api/analyzer', analyzerRoutes);
   app.use('/api/patients', patientRoutes);
   app.use('/api/predictions', predictionRoutes);
   app.use('/api/graphs', graphRoutes);

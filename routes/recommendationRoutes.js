@@ -3,6 +3,17 @@ const Recommendation = require('../models/Recommendation');
 
 const router = express.Router();
 
+const PRIORITY_RANK = { critical: 0, high: 1, medium: 2, low: 3 };
+
+function sortRecommendationsByPriority(items) {
+  return [...items].sort((a, b) => {
+    const pa = PRIORITY_RANK[String(a.priority || '').toLowerCase()] ?? 9;
+    const pb = PRIORITY_RANK[String(b.priority || '').toLowerCase()] ?? 9;
+    if (pa !== pb) return pa - pb;
+    return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+  });
+}
+
 router.get('/', async (req, res, next) => {
   try {
     const { patientId } = req.query;
@@ -10,8 +21,9 @@ router.get('/', async (req, res, next) => {
     const items = await Recommendation.find(filter)
       .populate('patient', 'fullName email')
       .populate('prediction')
-      .sort({ priority: 1, createdAt: -1 });
-    res.json({ success: true, data: items });
+      .sort({ createdAt: -1 })
+      .lean();
+    res.json({ success: true, data: sortRecommendationsByPriority(items) });
   } catch (e) {
     next(e);
   }

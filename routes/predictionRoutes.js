@@ -29,6 +29,7 @@ router.get('/latest/me', authRequired, async (req, res, next) => {
       recommendations: recs,
       explanation: pred.aiExplanation || null,
       geminiError: pred.geminiError || null,
+      aiAssist: pred.aiAssist || null,
     });
   } catch (e) {
     next(e);

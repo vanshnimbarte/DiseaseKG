@@ -24,4 +24,16 @@ describe('middleware/auth', () => {
     expect(res.status).toHaveBeenCalledWith(401);
     expect(next).not.toHaveBeenCalled();
   });
+
+  it('authRequired returns 503 when JWT_SECRET is unset', () => {
+    const prev = process.env.JWT_SECRET;
+    delete process.env.JWT_SECRET;
+    const req = { headers: { authorization: 'Bearer fake' } };
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+    const next = jest.fn();
+    authRequired(req, res, next);
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(next).not.toHaveBeenCalled();
+    process.env.JWT_SECRET = prev;
+  });
 });
