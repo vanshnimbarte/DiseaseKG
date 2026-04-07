@@ -1,7 +1,7 @@
 const express = require('express');
 const { authRequired } = require('../middleware/auth');
 const { analyzeMedicalReport } = require('../services/geminiService');
-const { isGeminiConfigured } = require('../services/offlineHealthNarrative');
+const { isGroqConfigured } = require('../services/offlineHealthNarrative');
 
 const router = express.Router();
 
@@ -21,11 +21,11 @@ router.post('/report', authRequired, async (req, res, next) => {
       });
     }
 
-    if (!isGeminiConfigured()) {
+    if (!isGroqConfigured()) {
       return res.status(503).json({
         success: false,
         message:
-          'AI analysis is not configured. Please add GEMINI_API_KEY to your .env file and restart the server.',
+          'AI analysis is not configured. Please add GROQ_API_KEY to your .env file and restart the server.',
         offline: true,
       });
     }
@@ -35,7 +35,7 @@ router.post('/report', authRequired, async (req, res, next) => {
     res.json({
       success: true,
       analysis,
-      model: process.env.GEMINI_MODEL || 'gemini-2.0-flash',
+      model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
     });
   } catch (e) {
     next(e);

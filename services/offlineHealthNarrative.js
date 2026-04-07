@@ -1,12 +1,15 @@
 /**
- * When GEMINI_API_KEY is not set, produce safe, deterministic copy from rule-based outputs
- * so the dashboard and chat stay useful without calling Google.
+ * When GROQ_API_KEY is not set, produce safe, deterministic copy from rule-based outputs
+ * so the dashboard and chat stay useful without calling Groq.
  */
 
-function isGeminiConfigured() {
-  const k = process.env.GEMINI_API_KEY;
-  return Boolean(k && String(k).trim() && k !== 'your_gemini_api_key_here');
+function isGroqConfigured() {
+  const k = process.env.GROQ_API_KEY;
+  return Boolean(k && String(k).trim() && k !== 'your_groq_api_key_here');
 }
+
+// Legacy alias so any lingering code still compiles
+const isGeminiConfigured = isGroqConfigured;
 
 /**
  * @param {{
@@ -34,7 +37,7 @@ function buildOfflineExplanation(ctx) {
 }
 
 /**
- * @param {*} ctx - same shape as gemini prediction context
+ * @param {*} ctx - same shape as groq prediction context
  * @param {{ fullName?: string } | null} patient
  * @returns {Array<{ category, title, description, priority, evidence }>}
  */
@@ -133,27 +136,28 @@ function buildOfflineChatReply({ messages, predictionSummary }) {
   if (/chest pain|heart attack|stroke|can't breathe|cannot breathe|suicid/i.test(q)) {
     return (
       'If you might be having an emergency (chest pain, stroke symptoms, severe breathing problems, or thoughts of self-harm), ' +
-      'contact local emergency services right away. I am running without the live Gemini engine, so I cannot assess urgency for you.'
+      'contact local emergency services right away. I am running without the live AI engine, so I cannot assess urgency for you.'
     );
   }
 
   if (/risk score|what does my risk|explain my score/i.test(q)) {
     return (
-      'Without the Gemini API key, I cannot generate a fresh AI explanation. Your scores on the Dashboard are from the rule-based engine and are still valid.' +
+      'Without the Groq API key, I cannot generate a fresh AI explanation. Your scores on the Dashboard are from the rule-based engine and are still valid.' +
       scoreLine +
-      ' Add GEMINI_API_KEY to the server .env and restart to enable full Dr. Ada replies.'
+      ' Add GROQ_API_KEY to the server .env and restart to enable full Dr. Ada replies.'
     );
   }
 
   return (
-    "I'm Dr. Ada in offline mode: the server doesn't have GEMINI_API_KEY set, so I'm not connected to Google's model." +
+    "I'm Dr. Ada in offline mode: the server doesn't have GROQ_API_KEY set, so I'm not connected to the AI model." +
     scoreLine +
-    ' For personal medical questions, please talk to a licensed clinician. To enable AI chat, add GEMINI_API_KEY next to index.js and restart the API.'
+    ' For personal medical questions, please talk to a licensed clinician. To enable AI chat, add GROQ_API_KEY next to index.js and restart the API.'
   );
 }
 
 module.exports = {
-  isGeminiConfigured,
+  isGroqConfigured,
+  isGeminiConfigured, // legacy alias
   buildOfflineExplanation,
   buildOfflineRecommendations,
   buildOfflineChatReply,

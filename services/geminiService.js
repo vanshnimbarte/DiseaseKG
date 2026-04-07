@@ -1,38 +1,32 @@
-const { GoogleGenerativeAI } = require('@google/generative-ai');
+const Groq = require('groq-sdk');
 
-const MODEL_NAME = process.env.GEMINI_MODEL || 'gemini-2.0-flash';
+const MODEL_NAME = process.env.GROQ_MODEL || 'llama-3.3-70b-versatile';
 
 function requireApiKey() {
-  const key = process.env.GEMINI_API_KEY;
-  if (!key || key === 'your_gemini_api_key_here') {
-    throw new Error('GEMINI_API_KEY is missing or not configured in environment');
+  const key = process.env.GROQ_API_KEY;
+  if (!key || key === 'your_groq_api_key_here') {
+    throw new Error('GROQ_API_KEY is missing or not configured in environment');
   }
   return key;
 }
 
-function getModel(overrides = {}) {
-  const genAI = new GoogleGenerativeAI(requireApiKey());
-  return genAI.getGenerativeModel({ model: MODEL_NAME, ...overrides });
+function getClient() {
+  return new Groq({ apiKey: requireApiKey() });
 }
 
-function extractText(result) {
-  const response = result.response;
-  let text;
-  try {
-    text = typeof response.text === 'function' ? response.text() : '';
-  } catch (e) {
-    const msg = e.message || String(e);
-    throw new Error(
-      `Gemini did not return text (${msg}). If the model name is wrong for your key, set GEMINI_MODEL (e.g. gemini-1.5-flash or gemini-2.5-flash-lite).`
-    );
-  }
-  const s = String(text || '').trim();
-  if (!s) {
-    throw new Error(
-      'Empty response from Gemini. Check API quota, GEMINI_API_KEY, and GEMINI_MODEL (try gemini-2.0-flash or gemini-1.5-flash).'
-    );
-  }
-  return s;
+async function groqChat(messages, { jsonMode = false } = {}) {
+  const client = getClient();
+  const params = {
+    model: MODEL_NAME,
+    messages,
+    temperature: 0.3,
+    max_tokens: 2048,
+  };
+  if (jsonMode) params.response_format = { type: 'json_object' };
+  const completion = await client.chat.completions.create(params);
+  const text = completion.choices?.[0]?.message?.content || '';
+  if (!text.trim()) throw new Error('Empty response from Groq. Check API quota and GROQ_API_KEY.');
+  return text.trim();
 }
 
 function cleanJsonResponse(raw) {
@@ -51,7 +45,6 @@ function cleanJsonResponse(raw) {
     s = s.trim();
   }
 
-  // Find first [ and last ] to extract JSON array
   const start = s.indexOf('[');
   const end = s.lastIndexOf(']');
   if (start !== -1 && end > start) {
@@ -64,8 +57,6 @@ function cleanJsonResponse(raw) {
 /**
  * Variant that extracts a JSON object {} instead of array.
  * Used by analyzeMedicalReport.
- * @param {string} raw
- * @returns {string}
  */
 function cleanJsonObjectResponse(raw) {
   if (raw == null) return '';
@@ -83,7 +74,6 @@ function cleanJsonObjectResponse(raw) {
     s = s.trim();
   }
 
-  // Find first { and last } to extract JSON object
   const start = s.indexOf('{');
   const end = s.lastIndexOf('}');
   if (start !== -1 && end > start) {
@@ -94,13 +84,11 @@ function cleanJsonObjectResponse(raw) {
 }
 
 async function generateRecommendations(patientData, prediction) {
-  const model = getModel();
-
   const patientJson = JSON.stringify(patientData ?? {}, null, 2);
   const predictionJson = JSON.stringify(prediction ?? {}, null, 2);
 
-  const prompt = `You are a supportive clinical education assistant for healthcare providers and patients. 
-Use the patient context and prediction summary below.
+  const systemMsg = `You are a supportive clinical education assistant for healthcare providers and patients.`;
+  const userMsg = `Use the patient context and prediction summary below.
 
 Patient data (JSON):
 ${patientJson}
@@ -114,36 +102,22 @@ Each object MUST have these string fields:
 - "title": short headline (max 80 characters)
 - "description": 1-3 sentences, actionable and non-alarming
 - "priority": one of: low, medium, high, critical
-- "evidence": brief note on why this applies (risk factor or guideline-style rationale, not a specific citation unless generic)
+- "evidence": brief note on why this applies
 
 Output format example (structure only):
 [{"category":"lifestyle","title":"...","description":"...","priority":"medium","evidence":"..."}]
 
 Return the JSON array now:`;
 
-  const request = {
-    contents: [{ role: 'user', parts: [{ text: prompt }] }],
-    generationConfig: { responseMimeType: 'application/json' },
-  };
+  const text = await groqChat([
+    { role: 'system', content: systemMsg },
+    { role: 'user', content: userMsg },
+  ]);
 
-  let result;
-  try {
-    result = await model.generateContent(request);
-  } catch (e) {
-    const m = String(e.message || e);
-    if (/mime|JSON|responseMimeType|unsupported|generationConfig|invalid/i.test(m)) {
-      result = await model.generateContent(prompt);
-    } else {
-      throw e;
-    }
-  }
-
-  const text = extractText(result);
   const cleaned = text.replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim();
 
   let parsed;
   try {
-    // Try to find JSON array
     const arrStart = cleaned.indexOf('[');
     const arrEnd = cleaned.lastIndexOf(']');
     const jsonStr = arrStart !== -1 && arrEnd > arrStart ? cleaned.slice(arrStart, arrEnd + 1) : cleaned;
@@ -156,7 +130,7 @@ Return the JSON array now:`;
   }
 
   if (!Array.isArray(parsed)) {
-    throw new Error('Gemini response was not a JSON array');
+    throw new Error('Groq response was not a JSON array');
   }
 
   if (parsed.length < 3) {
@@ -186,25 +160,28 @@ Return the JSON array now:`;
 }
 
 async function explainPrediction(prediction) {
-  const model = getModel();
   const predictionJson = JSON.stringify(prediction ?? {}, null, 2);
 
-  const prompt = `You help patients understand health risk scores in simple, calm language.
-
-Prediction data (JSON):
+  const text = await groqChat([
+    {
+      role: 'system',
+      content: 'You help patients understand health risk scores in simple, calm language.',
+    },
+    {
+      role: 'user',
+      content: `Prediction data (JSON):
 ${predictionJson}
 
-Write exactly 2 or 3 short sentences explaining what this risk score means for the patient. 
-Use everyday words, avoid jargon, and do not diagnose or prescribe. 
-Do not use markdown, bullet points, or numbered lists — plain sentences only.`;
+Write exactly 2 or 3 short sentences explaining what this risk score means for the patient.
+Use everyday words, avoid jargon, and do not diagnose or prescribe.
+Do not use markdown, bullet points, or numbered lists — plain sentences only.`,
+    },
+  ]);
 
-  const result = await model.generateContent(prompt);
-  const text = extractText(result);
   return String(text).replace(/```[\s\S]*?```/g, '').trim();
 }
 
 async function chatDoctorMessage({ messages, patientContext, predictionSummary }) {
-  const model = getModel();
   const system = `You are Dr. Ada, an AI physician specialist for HealthPredict AI. You give clear, empathetic, general health education and triage-style guidance. You are not replacing an in-person clinician. Keep replies concise (2–6 sentences). If symptoms suggest emergency (chest pain, stroke signs, severe breathlessness), urge calling local emergency services immediately. Never prescribe specific drugs or doses; suggest discussing options with a licensed clinician.`;
 
   const pred = predictionSummary
@@ -215,15 +192,13 @@ async function chatDoctorMessage({ messages, patientContext, predictionSummary }
     ? `\nContext (de-identified profile):\n${JSON.stringify(patientContext, null, 2)}\n`
     : '';
 
-  const lines = (messages || [])
+  const groqMessages = [{ role: 'system', content: system + pred + ctx }];
+
+  (messages || [])
     .filter((m) => m && (m.role === 'user' || m.role === 'assistant'))
-    .map((m) => `${m.role === 'user' ? 'Patient' : 'Assistant'}: ${String(m.content).trim()}`)
-    .join('\n');
+    .forEach((m) => groqMessages.push({ role: m.role, content: String(m.content).trim() }));
 
-  const prompt = `${system}${pred}${ctx}\nConversation:\n${lines}\n\nAssistant (reply only as Dr. Ada):`;
-
-  const result = await model.generateContent(prompt);
-  const text = extractText(result);
+  const text = await groqChat(groqMessages);
   return String(text).replace(/```[\s\S]*?```/g, '').trim();
 }
 
@@ -233,9 +208,7 @@ async function chatDoctorMessage({ messages, patientContext, predictionSummary }
  * @returns {Promise<object>} Structured health analysis JSON
  */
 async function analyzeMedicalReport(reportText) {
-  const model = getModel();
-
-  const SYSTEM_PROMPT = `You are an advanced medical AI assistant integrated into a HealthPredict AI system.
+  const systemPrompt = `You are an advanced medical AI assistant integrated into a HealthPredict AI system.
 
 Your task is to analyze a user's medical report and provide a clear, structured, and easy-to-understand health analysis.
 
@@ -286,25 +259,23 @@ IMPORTANT RULES:
 - Avoid alarming language, be supportive and informative
 - Always prioritize user safety`;
 
-  const prompt = `${SYSTEM_PROMPT}
+  const text = await groqChat(
+    [
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: `Medical Report to Analyze:\n${reportText}\n\nReturn the JSON analysis now:` },
+    ],
+    { jsonMode: true }
+  );
 
-Medical Report to Analyze:
-${reportText}
-
-Return the JSON analysis now:`;
-
-  const result = await model.generateContent(prompt);
-  const text = extractText(result);
   const cleaned = cleanJsonObjectResponse(text);
 
   let parsed;
   try {
-    parsed = JSON.parse(cleaned);
+    parsed = JSON.parse(cleaned || text);
   } catch (e) {
-    throw new Error(`Failed to parse medical analysis JSON: ${e.message}. Raw: ${cleaned.slice(0, 300)}`);
+    throw new Error(`Failed to parse medical analysis JSON: ${e.message}. Raw: ${text.slice(0, 300)}`);
   }
 
-  // Validate required fields
   const required = ['summary', 'key_findings', 'risk_predictions', 'recommendations', 'severity'];
   for (const k of required) {
     if (parsed[k] == null) {
@@ -323,5 +294,4 @@ module.exports = {
   analyzeMedicalReport,
   cleanJsonResponse,
   cleanJsonObjectResponse,
-  extractText,
 };

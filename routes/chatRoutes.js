@@ -2,7 +2,7 @@ const express = require('express');
 const Patient = require('../models/Patient');
 const { authRequired } = require('../middleware/auth');
 const { chatDoctorMessage } = require('../services/geminiService');
-const { isGeminiConfigured, buildOfflineChatReply } = require('../services/offlineHealthNarrative');
+const { isGroqConfigured, buildOfflineChatReply } = require('../services/offlineHealthNarrative');
 
 const router = express.Router();
 
@@ -26,8 +26,8 @@ router.post('/doctor', authRequired, async (req, res, next) => {
     }
 
     let reply;
-    let aiAssist = 'gemini';
-    if (!isGeminiConfigured()) {
+    let aiAssist = 'groq';
+    if (!isGroqConfigured()) {
       reply = buildOfflineChatReply({ messages, patientContext, predictionSummary });
       aiAssist = 'offline';
     } else {

@@ -21,14 +21,16 @@ async function start() {
 
   app.listen(PORT, () => {
     console.log(`Server listening on port ${PORT}`);
-    if (process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY !== 'your_gemini_api_key_here') {
-      console.log(`[Gemini] model=${process.env.GEMINI_MODEL || 'gemini-2.0-flash'}`);
+    if (process.env.GROQ_API_KEY && process.env.GROQ_API_KEY !== 'your_groq_api_key_here') {
+      console.log(`[Groq] model=${process.env.GROQ_MODEL || 'llama-3.3-70b-versatile'}`);
     } else {
       console.warn(
-        '[info] GEMINI_API_KEY not set — using on-server health tips (offline). Add a key to .env for Google Gemini.'
+        '[info] GROQ_API_KEY not set — using on-server health tips (offline). Add a key to .env for Groq AI.'
       );
     }
   });
 }
 
 start();
+
+

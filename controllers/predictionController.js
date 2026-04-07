@@ -13,7 +13,7 @@ const {
 const { seedKG, getPatientSubgraph } = require('../services/knowledgeGraphService');
 const { generateRecommendations, explainPrediction } = require('../services/geminiService');
 const {
-  isGeminiConfigured,
+  isGroqConfigured,
   buildOfflineExplanation,
   buildOfflineRecommendations,
 } = require('../services/offlineHealthNarrative');
@@ -141,19 +141,19 @@ async function runPrediction(req, res, next) {
     let explanation =
       'Your rule-based risk assessment is ready. Personalized AI text could not be loaded — check GEMINI_API_KEY on the server.';
     const geminiParts = [];
-    let aiAssist = 'gemini';
+    let aiAssist = 'groq';
 
-    if (isGeminiConfigured()) {
+    if (isGroqConfigured()) {
       try {
         explanation = await explainPrediction(geminiPredictionContext);
       } catch (e) {
-        geminiParts.push(`Explanation: ${e.message || 'Gemini request failed'}`);
+        geminiParts.push(`Explanation: ${e.message || 'Groq request failed'}`);
       }
 
       try {
         recommendationsRaw = await generateRecommendations(patientPayload, geminiPredictionContext);
       } catch (e) {
-        geminiParts.push(`Recommendations: ${e.message || 'Gemini request failed'}`);
+        geminiParts.push(`Recommendations: ${e.message || 'Groq request failed'}`);
       }
     } else {
       aiAssist = 'offline';
